@@ -1,0 +1,73 @@
+name: Build APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack project zip
+        run: |
+          for z in *.zip; do [ -f "$z" ] && unzip -oq "$z"; done || true
+          if [ ! -f index.html ]; then
+            d=$(dirname "$(find . -name index.html -not -path './node_modules/*' | head -1)")
+            cp -r "$d"/. .
+          fi
+          ls
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install
+        run: npm install
+      - name: Prepare web files
+        run: |
+          mkdir -p www
+          cp index.html manifest.json sw.js icon-192.png icon-512.png icon-maskable-512.png apple-touch-icon.png www/
+      - name: Add Android project
+        run: npx cap add android
+      - name: Fixed signing key
+        run: |
+          mkdir -p ~/.android
+          cp debug.keystore ~/.android/debug.keystore
+      - name: Notification icons, tones and permission
+        run: |
+          R=android/app/src/main/res
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            mkdir -p $R/drawable-$d
+            cp ic_stat_icon-$d.png $R/drawable-$d/ic_stat_icon.png
+          done
+          mkdir -p $R/drawable $R/raw
+          cp ic_large_icon.png $R/drawable/ic_large_icon.png
+          cp tone_bell.wav tone_breeze.wav tone_drop.wav $R/raw/
+          M=android/app/src/main/AndroidManifest.xml
+          grep -q POST_NOTIFICATIONS $M || sed -i 's#<application#<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application#' $M
+      - name: App icon
+        continue-on-error: true
+        run: |
+          mkdir -p assets
+          cp icon-only.png assets/icon-only.png
+          npx capacitor-assets generate --android --iconBackgroundColor '#1f6f78' --iconBackgroundColorDark '#1f6f78'
+      - name: Sync
+        run: npx cap sync android
+      - name: Build debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - name: Save APK as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: maktabat-ghazal-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish APK to Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: مكتبة غزال - نسخة ${{ github.run_number }}
+          files: android/app/build/outputs/apk/debug/app-debug.apk
